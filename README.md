@@ -4,7 +4,7 @@
 
 Okada Connect is a web app that connects people who need a motorcycle taxi (okada) with verified riders nearby. Riders stop burning fuel roaming for passengers, and passengers stop waiting in the sun without knowing whether a rider is close.
 
-- **Live app:** _add after deployment_
+- **Live app:** https://okada-connect.vercel.app
 - **API:** _add after deployment_
 - **Stack:** React + TypeScript (Vite, Tailwind CSS) · Python FastAPI · PostgreSQL
 
