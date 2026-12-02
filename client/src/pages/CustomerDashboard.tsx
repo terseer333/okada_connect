@@ -9,7 +9,7 @@ import { Icon, type IconName } from '../components/Icon';
 import { Logo } from '../components/Brand';
 import { useGeolocation } from '../hooks/useGeolocation';
 import { useAuth } from '../context/AuthContext';
-import { api } from '../services/api';
+import { api, assetUrl } from '../services/api';
 
 const LOCATION_POST_MS = 2000;
 const NEARBY_POLL_MS = 3000;
@@ -28,6 +28,8 @@ type ActiveRide = {
   destinationAddress?: string | null;
   distanceKm?: number | null;
   fare?: number | null;
+  riderId?: string | null;
+  rideRating?: number | null;
   rider: {
     id: string;
     name: string;
@@ -231,6 +233,10 @@ export default function CustomerDashboard() {
   const [isReconnecting, setIsReconnecting] = useState(false);
   const [showDestinationSuggestions, setShowDestinationSuggestions] = useState(false);
   const [isBookingExpanded, setIsBookingExpanded] = useState(true);
+  const [ratingValue, setRatingValue] = useState(0);
+  const [ratingComment, setRatingComment] = useState('');
+  const [isRating, setIsRating] = useState(false);
+  const [ratingDone, setRatingDone] = useState(false);
 
   const { position, heading, error: locError, requestOnce } = useGeolocation();
   const [hasManuallyPickedLocation, setHasManuallyPickedLocation] = useState(false);
@@ -408,6 +414,9 @@ export default function CustomerDashboard() {
             }
           }
 
+          if (ride?.status === 'pending' && data.status === 'cancelled') {
+            setErrorToast('No rider accepted your request in time. Please try again.');
+          }
           if (data.status && data.status !== ride?.status) {
             setRide((prev) => (prev ? { ...prev, status: data.status, rider: (data.rider as any) || prev.rider } : null));
           }
@@ -479,6 +488,29 @@ export default function CustomerDashboard() {
     } catch (err) {
       setErrorToast((err as Error).message);
     }
+  }
+
+  // Rate the rider once the trip is completed (Phase 9)
+  async function handleRateRide() {
+    if (!ride || ratingValue < 1 || isRating) return;
+    setIsRating(true);
+    setErrorToast(null);
+    try {
+      const data = await api.rateRide(ride.id, ratingValue, ratingComment.trim() || undefined);
+      setRide(data.ride);
+      setRatingDone(true);
+    } catch (err) {
+      setErrorToast((err as Error).message);
+    } finally {
+      setIsRating(false);
+    }
+  }
+
+  function dismissCompletedRide() {
+    setRide(null);
+    setRatingValue(0);
+    setRatingComment('');
+    setRatingDone(false);
   }
 
   // Map click handler to update pickup
@@ -656,7 +688,7 @@ export default function CustomerDashboard() {
         <div className="flex items-center gap-2">
           {user?.photoUrl ? (
             <img
-              src={user.photoUrl}
+              src={assetUrl(user.photoUrl)}
               alt={user.name || 'User'}
               onClick={() => handleTabChange('settings')}
               className="w-8 h-8 rounded-full object-cover border-2 border-slate-200 shadow-2xs cursor-pointer hover:ring-2 hover:ring-brand-500 transition-all"
@@ -830,7 +862,7 @@ export default function CustomerDashboard() {
                         <div className="flex items-center gap-3">
                           {riderDetails?.photoUrl ? (
                             <img
-                              src={riderDetails.photoUrl}
+                              src={assetUrl(riderDetails.photoUrl)}
                               alt={riderDetails?.name || 'Rider'}
                               className="w-12 h-12 rounded-full object-cover border border-slate-200"
                             />
@@ -844,9 +876,9 @@ export default function CustomerDashboard() {
                               {riderDetails?.name || 'Assigned Okada Rider'}
                             </h4>
                             <p className="text-xs text-slate-500 font-medium">
-                              {riderDetails?.motorcycleModel || 'Bajaj Boxer'} ·{' '}
+                              {riderDetails?.motorcycleModel || 'Motorcycle'} ·{' '}
                               <span className="font-bold text-slate-800">
-                                {riderDetails?.motorcycleNumber || 'LND-492-QA'}
+                                {riderDetails?.motorcycleNumber || 'Plate not provided'}
                               </span>
                             </p>
                           </div>
@@ -947,6 +979,68 @@ export default function CustomerDashboard() {
                     </Card>
                   )}
                 </div>
+              )}
+
+              {/* RATE YOUR RIDER (after a completed trip) */}
+              {ride?.status === 'completed' && ride.riderId && (
+                <Card className="p-4 space-y-3">
+                  {ratingDone || ride.rideRating ? (
+                    <div className="space-y-2">
+                      <h3 className="font-extrabold text-base text-slate-900">Thanks for your feedback!</h3>
+                      <p className="text-xs text-slate-500">You rated this ride {ride.rideRating ?? ratingValue} / 5.</p>
+                      <Button variant="outline" className="w-full py-2.5 text-xs" onClick={dismissCompletedRide}>
+                        Book another ride
+                      </Button>
+                    </div>
+                  ) : (
+                    <div className="space-y-3">
+                      <div>
+                        <h3 className="font-extrabold text-base text-slate-900">How was your ride?</h3>
+                        <p className="text-xs text-slate-500">
+                          Rate {ride.rider?.name || 'your rider'} to help keep Okada Connect safe.
+                        </p>
+                      </div>
+                      <div className="flex gap-2" role="radiogroup" aria-label="Rating">
+                        {[1, 2, 3, 4, 5].map((n) => (
+                          <button
+                            key={n}
+                            type="button"
+                            role="radio"
+                            aria-checked={ratingValue === n}
+                            aria-label={`${n} star${n > 1 ? 's' : ''}`}
+                            onClick={() => setRatingValue(n)}
+                            className={`text-2xl leading-none transition-transform hover:scale-110 ${
+                              n <= ratingValue ? 'text-amber-400' : 'text-slate-300'
+                            }`}
+                          >
+                            ★
+                          </button>
+                        ))}
+                      </div>
+                      <textarea
+                        value={ratingComment}
+                        onChange={(e) => setRatingComment(e.target.value)}
+                        maxLength={500}
+                        rows={2}
+                        placeholder="Optional comment"
+                        className="w-full rounded-2xl border border-slate-200 bg-slate-50 p-3 text-sm focus:border-brand-500 focus:bg-white focus:outline-none"
+                      />
+                      <div className="flex gap-2">
+                        <Button
+                          variant="primary"
+                          className="flex-1 py-2.5 text-xs"
+                          onClick={handleRateRide}
+                          disabled={ratingValue < 1 || isRating}
+                        >
+                          {isRating ? 'Sending…' : 'Submit rating'}
+                        </Button>
+                        <Button variant="outline" className="py-2.5 text-xs" onClick={dismissCompletedRide}>
+                          Skip
+                        </Button>
+                      </div>
+                    </div>
+                  )}
+                </Card>
               )}
 
               {/* BOOKING INPUTS FORM (Disabled while ride is active) */}

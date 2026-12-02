@@ -2,6 +2,7 @@ node_modules/
 dist/
 .env
 .env.local
+client/.env
 *.log
 .DS_Store
 coverage/
@@ -10,6 +11,12 @@ coverage/
 .venv/
 __pycache__/
 *.pyc
+.pytest_cache/
+.ruff_cache/
+
+# User-uploaded profile photos (personal data, never commit)
+uploads/*
+!uploads/.gitkeep
 
 # Embedded PostgreSQL (pgserver) data dir
 .pgserver/

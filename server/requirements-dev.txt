@@ -1,0 +1,5 @@
+-r requirements.txt
+pytest==9.2.0
+ruff
+# Optional: embedded Postgres for local dev without installing Postgres (used by run_dev.py)
+pgserver

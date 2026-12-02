@@ -1,13 +1,13 @@
 """Tests for new endpoints: success case and unauthorized case for every endpoint."""
 import io
-import os
 import uuid
+
 import pytest
 from fastapi.testclient import TestClient
 
-from main import app
-from utils.security import sign_token, hash_password
 import config.db
+from main import app
+from utils.security import hash_password, sign_token
 
 
 @pytest.fixture(scope="session")
@@ -49,8 +49,8 @@ def rider_user(db_conn):
         (uid, "Test Rider", "+2348000000002", email, pwd),
     )
     db_conn.execute(
-        """INSERT INTO riders (user_id, motorcycle_number, motorcycle_model, availability_status, current_latitude, current_longitude, location_updated_at)
-           VALUES (%s, 'ABJ-123-XY', 'Bajaj Boxer 150', 'online', 9.0765, 7.3986, now())""",
+        """INSERT INTO riders (user_id, motorcycle_number, motorcycle_model, availability_status, verification_status, current_latitude, current_longitude, location_updated_at)
+           VALUES (%s, 'ABJ-123-XY', 'Bajaj Boxer 150', 'online', 'verified', 9.0765, 7.3986, now())""",
         (uid,),
     )
     token = sign_token(uid, "rider")

@@ -1,8 +1,8 @@
 """Database connection pool and schema bootstrap."""
+import logging
 import os
 from pathlib import Path
 
-import psycopg
 import psycopg_pool
 from dotenv import load_dotenv
 from psycopg.rows import namedtuple_row
@@ -16,6 +16,9 @@ DATABASE_URL = os.environ.get(
     "DATABASE_URL",
     f"postgresql://postgres:@/okada_connect?host={REPO_ROOT / '.pgserver'}",
 )
+logger = logging.getLogger("okada.db")
+if DATABASE_URL.startswith("postgres://"):
+    DATABASE_URL = "postgresql://" + DATABASE_URL[len("postgres://"):]
 SCHEMA_PATH = Path(__file__).resolve().parent.parent / "db" / "schema.sql"
 
 
@@ -38,7 +41,10 @@ _pg_server = None
 def init_db(app):
     """Create the pool and apply the schema on startup."""
     global pool, _pg_server
+    if pool is not None:
+        return  # already initialised (e.g. by the test suite)
     if ".pgserver" in DATABASE_URL:
+        # Local-only embedded Postgres; install with: pip install pgserver
         import pgserver
         pg_dir = DATABASE_URL.split("host=")[-1].split("&")[0]
         _pg_server = pgserver.get_server(pg_dir)
@@ -61,4 +67,12 @@ def init_db(app):
     schema = SCHEMA_PATH.read_text()
     with pool.connection() as conn:
         conn.execute(schema)
-    print("[db] schema ready")
+    logger.info("schema ready")
+
+
+def close_db():
+    """Close the pool on shutdown so connections aren't left hanging."""
+    global pool
+    if pool is not None:
+        pool.close()
+        pool = None

@@ -1,960 +1,246 @@
-https://drive.google.com/file/d/1US7CgVZBerAKP63qTxmq8yhsqY5or57q/view?usp=drive_link
-
 # 🏍️ Okada Connect
 
-### Connecting Okada Riders With Customers — Without Unnecessary Roaming
+**Find a rider. Skip the roaming.**
 
-**Okada Connect** is a web-based motorcycle ride-request platform designed to help commercial motorcycle riders (okada riders) find customers without wasting fuel roaming around looking for passengers.
+Okada Connect is a web app that connects people who need a motorcycle taxi (okada) with verified riders nearby. Riders stop burning fuel roaming for passengers, and passengers stop waiting in the sun without knowing whether a rider is close.
 
-The platform connects **customers who need a ride** with **nearby available okada riders** using GPS/location services and map technology.
-
----
-
-## 📌 The Problem
-
-Many okada riders spend a significant amount of fuel and time moving around in search of customers.
-
-At the same time, customers who need transportation may be standing nearby without knowing where an available rider is.
-
-This creates a simple problem:
-
-> **The rider is looking for a customer, while the customer is looking for a rider.**
-
-Okada Connect aims to solve this problem by putting both sides on the same platform.
+- **Live app:** _add after deployment_
+- **API:** _add after deployment_
+- **Stack:** React + TypeScript (Vite, Tailwind CSS) · Python FastAPI · PostgreSQL
 
 ---
 
-# 💡 The Solution
+## 1. The problem
 
-Okada Connect allows two types of users to use the platform:
+In cities like Makurdi:
 
-### 🏍️ Okada Rider
+- **Riders** spend fuel and time driving around looking for passengers.
+- **Passengers** stand at the roadside with no idea how many riders are nearby.
+- **Safety** is a concern, because anyone can ride an okada with no record of who they are.
 
-A rider can:
+The rider is looking for a passenger while the passenger is looking for a rider. Okada Connect puts both on the same map, and only **verified riders** can take requests.
 
-* Create an account
-* Sign in as an okada rider
-* Create and manage a rider profile
-* Set their availability status
-* Share their current GPS location
-* See nearby customer ride requests
-* Accept a ride request
-* View the customer's pickup location on a map
-* Navigate toward the customer
-* Mark a ride as completed
+## 2. How it works
 
-### 👤 Customer
-
-A customer can:
-
-* Create an account
-* Sign in as a customer
-* Allow the website to access their location
-* Search/select a pickup location
-* Request an okada ride
-* See their pickup location on a map
-* See available nearby riders
-* Send a ride request
-* Receive information about the rider
-* Cancel a request
-* Complete a ride
-
----
-
-# 🗺️ Location & GPS System
-
-Location is one of the most important parts of Okada Connect.
-
-The application can use the browser's **Geolocation API** to obtain the user's current latitude and longitude.
-
-Example:
-
-```text
-Customer
-   ↓
-Allow Location Access
-   ↓
-Browser obtains GPS coordinates
-   ↓
-Okada Connect receives:
-latitude + longitude
-   ↓
-Location displayed on map
+```
+PASSENGER                                   RIDER (verified)
+   │ shares GPS / picks pickup on map           │ goes online, shares GPS every 4 s
+   │ requests a ride ─────────────► request ───►│ sees pending requests within 5 km
+   │                                            │ accepts (first rider wins, request locks)
+   │◄──────── rider details + live position ────│
+   │ watches rider approach (ETA)               │ marks "arriving" → starts trip
+   │                                            │ completes trip → back online
+   │ rates the rider ★★★★★                      │ rating updates their profile
 ```
 
-The application can then use a mapping service such as **Google Maps Platform** to display locations and help users search for places.
+- A pending request expires after **3 minutes** if no rider accepts it, and the passenger is told to try again.
+- A passenger can have only **one active ride** at a time.
 
-For example:
+**Ride statuses:** `pending → accepted → arriving → in_progress → completed`, or `cancelled`.
 
-```text
-Customer Location
+## 3. Features
 
-Latitude: 6.5244
-Longitude: 3.3792
+| Passenger | Rider |
+|---|---|
+| Register / sign in (role-specific dashboard) | Register with motorcycle number and model |
+| GPS pickup, or tap the map to choose a pickup point | **Verification gate:** must be approved before going online |
+| See anonymous nearby riders | Go online/offline, live GPS sharing |
+| Request a ride with destination and estimated fare | See nearby pending requests, accept first-come-first-served |
+| Live rider tracking with distance and ETA | Navigate to pickup, mark arriving, start and complete the trip |
+| Cancel before pickup, complete the trip | Ride history |
+| **Rate the rider (1–5 ★) after each trip** | Rating shown on profile |
+| Ride history, profile and photo, settings | Profile and photo, settings |
 
-        ↓
+The **Wallet** tab shows clearly labelled **sample data**. Payments aren't built yet (see Roadmap).
 
-Google Map
+## 4. Architecture
 
-        📍 Customer
-        🏍️ Nearby Rider
+```
+┌──────────────────────────┐   HTTPS /api/*    ┌──────────────────────────────┐
+│  client/  (Vercel)       │ ────────────────► │  server/  (Render)           │
+│  React 18 + TypeScript   │  JWT bearer auth  │  FastAPI + Uvicorn           │
+│  Vite, Tailwind CSS v4   │ ◄──────────────── │  controllers → models (SQL)  │
+│  Google Maps / Leaflet   │   JSON, polling   │  psycopg 3 connection pool   │
+└──────────────────────────┘   every 2–6 s     └──────────────┬───────────────┘
+                                                              │
+                                               ┌──────────────▼───────────────┐
+                                               │  PostgreSQL (Neon)           │
+                                               │  users · riders · rides ·    │
+                                               │  customer_locations          │
+                                               └──────────────────────────────┘
 ```
 
-The system should **not assume that GPS location is always perfectly accurate**. Customers should be able to confirm or adjust their pickup point on the map.
+- **Live updates** use short-interval polling (2–6 s). WebSockets are planned (Phase 8).
+- **Maps:** Google Maps when `VITE_GOOGLE_MAPS_KEY` is set, otherwise OpenStreetMap through Leaflet. ETAs use the Google Routes API when `ROUTES_API_KEY` is set, otherwise a straight-line estimate at 25 km/h.
+- **Matching:** haversine distance computed in SQL, with no PostGIS needed. Passengers see verified, online riders within 15 km whose GPS updated in the last 15 minutes. Riders see requests within 5 km.
+- **Race-safe accept:** a single atomic `UPDATE … WHERE status = 'pending' AND rider_id IS NULL` ensures only one rider can win a request.
 
----
+## 5. Project structure
 
-# 🚦 Basic Ride Request Flow
-
-## Customer
-
-```text
-1. Customer opens Okada Connect
-          ↓
-2. Signs in as Customer
-          ↓
-3. Allows location access
-          ↓
-4. System detects current location
-          ↓
-5. Customer confirms pickup location
-          ↓
-6. Customer clicks "Request Rider"
-          ↓
-7. Nearby available riders are searched
-          ↓
-8. Request is sent to suitable rider(s)
-          ↓
-9. Rider accepts request
-          ↓
-10. Customer receives rider information
-          ↓
-11. Rider travels to pickup location
-          ↓
-12. Ride begins
-          ↓
-13. Ride completed
 ```
-
----
-
-# 🏍️ Rider Flow
-
-```text
-1. Rider signs in
-        ↓
-2. Rider goes Online
-        ↓
-3. Rider shares current location
-        ↓
-4. System updates rider location
-        ↓
-5. Customer requests a ride nearby
-        ↓
-6. Rider receives request
-        ↓
-7. Rider accepts
-        ↓
-8. Rider sees customer's pickup location
-        ↓
-9. Rider travels to customer
-        ↓
-10. Ride starts
-        ↓
-11. Ride completed
-        ↓
-12. Rider becomes available again
-```
-
----
-
-# 🔎 Finding Nearby Riders
-
-The backend should eventually calculate the distance between the customer and available riders.
-
-For example:
-
-```text
-Customer
-   📍
-   |
-   | 0.8 km
-   |
-   🏍️ Rider A
-
-   | 2.4 km
-
-   🏍️ Rider B
-```
-
-The system could prioritize riders based on:
-
-1. Distance from customer
-2. Rider availability
-3. Rider status
-4. Time since rider became available
-5. Other business rules
-
-For the MVP, we can start with a simple rule:
-
-> **Find available riders within a specified radius of the customer.**
-
-For example:
-
-```text
-Search radius: 3 km
-```
-
----
-
-# 📍 Map Features
-
-The first version can include:
-
-* Current user location
-* Customer pickup marker
-* Rider location marker
-* Location search
-* Map movement
-* Pickup-location confirmation
-* Distance calculation
-* Route/navigation support
-
-Possible Google Maps Platform services:
-
-* Maps JavaScript API
-* Places API
-* Geocoding API
-* Routes API
-
-The exact APIs used can be decided during implementation.
-
----
-
-# 🧠 MVP Architecture
-
-A simple architecture can be:
-
-```text
-                OKADA CONNECT
-                     │
-        ┌────────────┴────────────┐
-        │                         │
-    CUSTOMER                   RIDER
-        │                         │
-        └────────────┬────────────┘
-                     │
-                 FRONTEND
-                     │
-                     ↓
-                  API
-                     │
-          ┌──────────┴──────────┐
-          │                     │
-       Backend              Google Maps
-          │                     │
-          ↓                     ↓
-      Database              Location/
-                              Maps
-```
-
----
-
-# 🛠️ Suggested Technology Stack
-
-For the first version:
-
-## Frontend
-
-* React
-* JavaScript
-* HTML
-* CSS
-* Tailwind CSS
-
-## Backend
-
-* Node.js
-* Express.js
-
-## Database
-
-Start with:
-
-* PostgreSQL
-
-Alternative for early prototyping:
-
-* MongoDB
-
-## Authentication
-
-* JWT authentication
-* Password hashing with bcrypt
-
-## Location
-
-* Browser Geolocation API
-* Google Maps Platform
-
-## Real-Time Communication
-
-For later versions:
-
-* WebSockets
-* Socket.IO
-
-Real-time communication will eventually be important because rider locations and ride requests need to update without constantly refreshing the page.
-
----
-
-# 📁 Suggested Project Structure
-
-```text
 okada_connect/
-│
-├── client/
-│   ├── src/
-│   │   ├── components/
-│   │   ├── pages/
-│   │   ├── services/
-│   │   ├── hooks/
-│   │   ├── utils/
-│   │   ├── App.jsx
-│   │   └── main.jsx
-│   │
-│   ├── package.json
-│   └── README.md
-│
-├── server/
-│   ├── controllers/
-│   ├── routes/
-│   ├── models/
-│   ├── middleware/
-│   ├── services/
-│   ├── utils/
-│   ├── config/
-│   ├── index.js
-│   └── package.json
-│
-├── .env.example
-├── .gitignore
-├── README.md
-└── package.json
+├── README.md              # this file
+├── AGENTS.md              # conventions for AI coding agents
+├── .env.example           # all environment variables, documented
+├── render.yaml            # Render Blueprint for the API
+├── client/                # React frontend
+│   ├── vercel.json        # SPA rewrite
+│   ├── .env.example       # VITE_API_URL, VITE_GOOGLE_MAPS_KEY
+│   └── src/
+│       ├── App.tsx                 # landing page + routes (/, /login, /register, /customer, /rider)
+│       ├── pages/                  # Login, Register, CustomerDashboard, RiderDashboard
+│       ├── components/             # MapView, HistoryTab, WalletTab, SettingsTab, Primitives, …
+│       ├── context/AuthContext.tsx # session + JWT
+│       ├── hooks/useGeolocation.ts # browser GPS watcher
+│       └── services/api.ts         # typed API client, assetUrl() for uploaded photos
+└── server/                # FastAPI backend
+    ├── main.py            # app, CORS, error handler, routers, /api/health
+    ├── run_dev.py         # local run with embedded Postgres (pgserver), no install needed
+    ├── requirements.txt / requirements-dev.txt / pyproject.toml
+    ├── config/            # db.py (pool + schema bootstrap), settings.py (env + production checks)
+    ├── db/schema.sql      # idempotent schema, applied on every boot
+    ├── controllers/       # auth, customers, riders, rides, users, wallet, admin
+    ├── models/            # SQL access: users.py, rides.py
+    ├── middleware/auth.py # JWT dependency + role guards
+    ├── utils/             # security (bcrypt, JWT), geo (haversine), ratelimit, ids
+    └── tests/             # pytest suite (30 tests)
 ```
 
----
+## 6. API reference
 
-# 👥 User Roles
+All routes are under `/api`. Authenticated routes need `Authorization: Bearer <token>`.
 
-The system will have two primary roles.
+| Method & path | Who | Purpose |
+|---|---|---|
+| `GET /health` | public | Service + database status |
+| `POST /auth/register` · `POST /auth/login` | public (rate-limited) | Returns `{token, user}` |
+| `GET /auth/me` | any | Current user + rider profile |
+| `GET/PATCH /users/me` · `POST /users/me/photo` | any | Profile; photo upload (JPEG/PNG/WebP/GIF, ≤ 5 MB) |
+| `GET /riders/profile` | rider | Profile incl. `verification_status`, rating |
+| `PATCH /riders/status` | rider | `online` / `offline` (verified riders only, not mid-ride) |
+| `POST /riders/location` | rider | Live GPS `{lat, lng}` |
+| `GET /riders/nearby?lat&lng&radius` | passenger | Anonymous nearby riders |
+| `PUT/POST /customers/location` | passenger | Pickup / live GPS |
+| `POST /rides` | passenger | Create a request |
+| `GET /rides/active` | any | Current ride |
+| `GET /rides/nearby-requests` | rider | Pending requests within 5 km |
+| `POST /rides/{id}/accept · /arriving · /start` | rider | Lifecycle steps |
+| `POST /rides/{id}/complete` | either | Finish an in-progress trip |
+| `POST /rides/{id}/cancel` | passenger | Cancel before the trip starts |
+| `POST /rides/{id}/rate` | passenger | `{rating: 1–5, comment?}` once per completed ride |
+| `GET /rides/{id}/tracking` | ride members | Rider position, distance, ETA |
+| `GET /rides/history?page&limit` | any | Paginated history (limit ≤ 50) |
+| `GET /wallet` · `GET /wallet/transactions` | any | Sample data (labelled) |
+| `GET /admin/riders?status=` · `POST /admin/riders/{id}/verify\|reject` | admin (`X-Admin-Key`) | Rider verification |
 
-## Customer
+Interactive docs are at `/docs` in development (disabled in production).
 
-```text
-role = customer
+## 7. Security & production hardening
+
+- Passwords hashed with **bcrypt** (12 rounds); **JWT** sessions (7 days, HS256).
+- The server **refuses to start in production** if `JWT_SECRET` is missing or shorter than 32 characters, or `DATABASE_URL` is missing.
+- **CORS** is limited to `ALLOWED_ORIGINS`. **Rate limit** on login/register: 10 per minute per IP.
+- **Uploads:** the file type is checked from its contents (not the browser's label), the size is capped, and the old photo is deleted on replace. User photos are git-ignored.
+- **Role guards** on every route. Only the ride's passenger and rider can track it, and malformed IDs return 404, not 500.
+- A **global error handler** logs details server-side and returns a generic message to the client.
+- The `/api/health` route checks the database, and Render uses it as a health check.
+
+## 8. Run it locally
+
+**Requirements:** Python 3.12+, Node 20+, and PostgreSQL 14+ (or use the embedded option below).
+
+```bash
+# 1. Configure
+cp .env.example .env            # edit DATABASE_URL and JWT_SECRET
+
+# 2. Backend (http://localhost:4000)
+cd server
+python -m venv .venv && source .venv/bin/activate    # Windows: .venv\Scripts\activate
+pip install -r requirements-dev.txt
+python main.py                  # or: python run_dev.py  (embedded Postgres, no install needed)
+
+# 3. Frontend (http://localhost:5173), in a new terminal
+cd client
+npm install
+npm run dev                     # proxies /api and /uploads to localhost:4000
 ```
 
-## Rider
+To create a local database:
 
-```text
-role = rider
+```sql
+CREATE USER okada WITH PASSWORD 'okada_dev';
+CREATE DATABASE okada_connect OWNER okada;
 ```
 
-A user account should contain information such as:
+The schema is created automatically when the server starts.
 
-```text
-User
-├── id
-├── name
-├── phone
-├── email
-├── password
-├── role
-├── created_at
-└── updated_at
+**Checks**
+
+```bash
+cd server && pytest && ruff check .
+cd client && npm run typecheck && npm run build
 ```
 
----
+## 9. Deploy
 
-# 🏍️ Rider Information
+There are three free services: **Neon** (database), **Render** (API) and **Vercel** (frontend).
 
-A rider profile could eventually contain:
+### Step 1: Database (Neon)
+1. Sign up at **neon.tech** → create a project named `okada-connect`.
+2. Copy the **connection string** (`postgresql://…?sslmode=require`).
 
-```text
-Rider
-├── user_id
-├── motorcycle_number
-├── motorcycle_model
-├── license_information
-├── availability_status
-├── current_latitude
-├── current_longitude
-├── rating
-└── created_at
+### Step 2: API (Render)
+1. Render → **New → Blueprint** → select this repo. It reads `render.yaml`.
+2. Fill in the secrets:
+   - `DATABASE_URL`: the Neon string.
+   - `ALLOWED_ORIGINS`: your Vercel URL, which you can update after Step 3.
+   - `ROUTES_API_KEY`: optional.
+
+   `JWT_SECRET` and `ADMIN_API_KEY` are generated automatically.
+3. Deploy, then open `https://<service>.onrender.com/api/health`. It should return `{"status":"ok","database":"ok"}`.
+
+### Step 3: Frontend (Vercel)
+1. Vercel → **Add New → Project** → import this repo.
+2. **Root Directory:** `client` · Framework: **Vite** · Build: `npm run build` · Output: `dist`.
+3. Environment variables:
+   - `VITE_API_URL=https://<service>.onrender.com` (no `/api`, no trailing slash)
+   - `VITE_GOOGLE_MAPS_KEY=…` (optional)
+4. Deploy, then put the Vercel URL into Render's `ALLOWED_ORIGINS` and save.
+
+### Step 4: Verify riders
+`AUTO_VERIFY_RIDERS=true` in `render.yaml` approves new riders automatically, which suits a public demo. For real use, set it to `false` and approve riders yourself:
+
+```bash
+# list riders waiting for approval
+curl -H "X-Admin-Key: $ADMIN_API_KEY" https://<service>.onrender.com/api/admin/riders?status=pending
+# approve one
+curl -X POST -H "X-Admin-Key: $ADMIN_API_KEY" https://<service>.onrender.com/api/admin/riders/<userId>/verify
 ```
 
-For the MVP, we should keep this simple and add verification features later.
-
----
-
-# 🚕 Ride Request
-
-A ride request could contain:
-
-```text
-RideRequest
-├── id
-├── customer_id
-├── rider_id
-├── pickup_latitude
-├── pickup_longitude
-├── pickup_address
-├── status
-├── requested_at
-├── accepted_at
-└── completed_at
-```
-
-Possible statuses:
-
-```text
-pending
-accepted
-arriving
-in_progress
-completed
-cancelled
-```
-
----
-
-# 🔐 Authentication
-
-Users should be able to choose:
-
-```text
-SIGN IN
-
-[ Customer ]
-
-[ Okada Rider ]
-```
-
-Registration should collect the appropriate information based on the selected role.
-
-Example:
-
-```text
-Create Account
-
-Full Name
-Phone Number
-Email
-Password
-
-I am registering as:
-
-○ Customer
-○ Okada Rider
-
-[ Create Account ]
-```
-
----
-
-# 📱 Main Customer Dashboard
-
-The customer dashboard could look approximately like:
-
-```text
-┌──────────────────────────────────────┐
-│ 🏍️ OKADA CONNECT          Profile   │
-├──────────────────────────────────────┤
-│                                      │
-│ Where do you want to go?             │
-│                                      │
-│ 📍 Current Location                  │
-│                                      │
-│ ┌──────────────────────────────────┐ │
-│ │                                  │ │
-│ │            GOOGLE MAP            │ │
-│ │                                  │ │
-│ │        📍 Customer               │ │
-│ │                                  │ │
-│ └──────────────────────────────────┘ │
-│                                      │
-│ Pickup Location                      │
-│ [ Confirm Location ]                 │
-│                                      │
-│ [ REQUEST OKADA ]                    │
-│                                      │
-└──────────────────────────────────────┘
-```
-
----
-
-# 🏍️ Rider Dashboard
-
-```text
-┌──────────────────────────────────────┐
-│ 🏍️ OKADA CONNECT          Profile   │
-├──────────────────────────────────────┤
-│                                      │
-│ Rider Status                         │
-│                                      │
-│       🟢 ONLINE                      │
-│                                      │
-│ ┌──────────────────────────────────┐ │
-│ │                                  │ │
-│ │            MAP                   │ │
-│ │                                  │ │
-│ │             🏍️                  │ │
-│ │                                  │ │
-│ └──────────────────────────────────┘ │
-│                                      │
-│ Nearby Requests                      │
-│                                      │
-│ Customer • 0.7 km away               │
-│ [ VIEW REQUEST ]                     │
-│                                      │
-└──────────────────────────────────────┘
-```
-
----
-
-# 🔔 Ride Request
-
-When a customer makes a request, nearby riders could receive:
-
-```text
-🚨 NEW RIDE REQUEST
-
-Customer: John
-Distance: 0.8 km
-
-Pickup:
-Ikeja, Lagos
-
-[ ACCEPT ]     [ DECLINE ]
-```
-
-After acceptance:
-
-```text
-✅ RIDE ACCEPTED
-
-Customer:
-John
-
-Pickup:
-Ikeja, Lagos
-
-Distance:
-0.8 km
-
-[ OPEN MAP ]
-[ START RIDE ]
-```
-
----
-
-# 🔄 Real-Time Location
-
-One of the most important future features is real-time rider location.
-
-Instead of:
-
-```text
-Rider logs in
-     ↓
-Location saved once
-     ↓
-Nothing changes
-```
-
-we want:
-
-```text
-Rider
-  🏍️
-  ↓
-GPS location
-  ↓
-Frontend
-  ↓
-WebSocket
-  ↓
-Backend
-  ↓
-Database / Location service
-  ↓
-Customer map
-```
-
-The customer could then see an available rider approaching their pickup location.
-
----
-
-# 💰 Future Features
-
-The MVP should focus on connecting riders and customers first.
-
-After the core system works, we can add:
-
-### Payments
-
-* Cash
-* Bank transfer
-* Card
-* Mobile payment
-
-### Pricing
-
-Automatic fare calculation based on:
-
-* Distance
-* Time
-* Demand
-* Location
-
-### Ratings
-
-Customers can rate riders.
-
-```text
-⭐ ⭐ ⭐ ⭐ ⭐
-```
-
-Riders could also rate customers.
-
-### Notifications
-
-* Ride request
-* Ride accepted
-* Rider arriving
-* Ride completed
-* Cancellation
-
-### Rider Verification
-
-Possible verification requirements:
-
-* Phone verification
-* Identity verification
-* Driver/rider information
-* Motorcycle information
-* Required local permits/licensing
-
-### Ride History
-
-Customers:
-
-```text
-My Rides
-├── Today
-├── Yesterday
-└── Previous rides
-```
-
-Riders:
-
-```text
-Ride History
-├── Completed rides
-├── Earnings
-└── Customer ratings
-```
-
----
-
-# 🛡️ Safety
-
-Safety should be treated as a core feature, not an afterthought.
-
-Possible features include:
-
-* Verified rider profiles
-* Rider identification
-* Emergency/SOS button
-* Share ride details
-* Ride tracking
-* Customer/rider ratings
-* Report user
-* Block user
-* Ride history
-* Phone verification
-
-The platform should also comply with applicable transportation, motorcycle, privacy, and data-protection requirements in the locations where it operates.
-
----
-
-# 🔒 Privacy
-
-Location data is sensitive.
-
-The application should:
-
-* Request permission before accessing GPS
-* Explain why location is required
-* Avoid collecting unnecessary location information
-* Secure stored location data
-* Stop unnecessary location tracking
-* Restrict access to location information
-* Provide appropriate privacy controls
-
-A customer's exact location should not be publicly visible to every rider.
-
-Only relevant riders should receive the information required to fulfil a ride request.
-
----
-
-# 🎯 MVP Goal
-
-The first version should **not attempt to build everything**.
-
-The MVP should prove one important concept:
-
-> **Can Okada Connect successfully connect a customer with a nearby available okada rider using their locations?**
-
-### MVP Features
-
-```text
-✅ Customer registration
-✅ Rider registration
-✅ Customer login
-✅ Rider login
-✅ Role-based dashboards
-✅ Customer GPS location
-✅ Rider GPS location
-✅ Map display
-✅ Pickup location selection
-✅ Nearby rider search
-✅ Ride request
-✅ Rider accepts request
-✅ Customer sees accepted rider
-✅ Ride status
-✅ Ride completion
-```
-
-Leave these for later:
-
-```text
-⏳ Online payments
-⏳ Advanced pricing
-⏳ Ratings
-⏳ SOS
-⏳ Push notifications
-⏳ Advanced rider verification
-⏳ Real-time route tracking
-⏳ Admin analytics
-```
-
----
-
-# 🚀 Development Roadmap
-
-## Phase 1 — Project Setup
-
-* Create Git repository
-* Create frontend
-* Create backend
-* Configure environment variables
-* Connect database
-* Create basic README
-* Set up Git workflow
-
-## Phase 2 — Authentication
-
-Build:
-
-```text
-Register
-Login
-Logout
-Role selection
-Protected routes
-```
-
-## Phase 3 — User Dashboards
-
-Build separate dashboards for:
-
-```text
-Customer
-Rider
-```
-
-## Phase 4 — Location
-
-Implement:
-
-```text
-Browser GPS
-      ↓
-Latitude/Longitude
-      ↓
-Backend
-      ↓
-Database
-```
-
-## Phase 5 — Maps
-
-Integrate Google Maps Platform.
-
-Implement:
-
-```text
-Map
-Current location
-Location search
-Pickup marker
-```
-
-## Phase 6 — Ride Requests
-
-Implement:
-
-```text
-Customer
-   ↓
-Request ride
-   ↓
-Find nearby riders
-   ↓
-Rider receives request
-   ↓
-Accept / Decline
-```
-
-## Phase 7 — Ride Lifecycle
-
-Implement:
-
-```text
-Pending
-   ↓
-Accepted
-   ↓
-Arriving
-   ↓
-In Progress
-   ↓
-Completed
-```
-
-## Phase 8 — Real-Time Features
-
-Introduce:
-
-* WebSockets/Socket.IO
-* Live rider location
-* Real-time ride status
-* Notifications
-
-## Phase 9 — Safety & Verification
-
-Add:
-
-* Rider verification
-* Emergency features
-* Reporting
-* Ratings
-* Privacy controls
-
-## Phase 10 — Production
-
-Before launching:
-
-* Security review
-* Database backups
-* Error handling
-* Logging
-* Rate limiting
-* Privacy policy
-* Terms of service
-* Location/transport regulatory review
-* Production deployment
-
----
-
-# 🌍 Long-Term Vision
-
-Okada Connect can eventually become more than a simple ride-request website.
-
-The long-term vision is:
-
-> **A location-based transportation platform designed around the realities of motorcycle transportation in Nigerian cities.**
-
-The platform could eventually support:
-
-```text
-Customers
-    ↕
-Okada Riders
-    ↕
-Local Businesses
-    ↕
-Delivery Services
-    ↕
-Transportation Network
-```
-
-This could expand beyond passenger transportation into motorcycle delivery and other location-based services.
-
----
-
-# 🏁 Starting Principle
-
-Do not build the entire application at once.
-
-Build the smallest working version first:
-
-```text
-CUSTOMER
-   ↓
-Shares location
-   ↓
-Requests ride
-   ↓
-        OKADA CONNECT
-              ↓
-        Finds nearby rider
-              ↓
-            RIDER
-              ↓
-          Accepts
-              ↓
-        Customer + Rider
-              ↓
-             MAP
-```
-
-Once this basic flow works reliably, we can progressively add payments, real-time tracking, ratings, verification, notifications, and other features.
-
----
-
-## Project Name
-
-**Okada Connect**
-
-### Possible Taglines
-
-> **Find a Rider. Skip the Roaming.**
-
-or
-
-> **Your Ride. Nearby.**
-
-or
-
-> **Connecting Riders and Customers Smarter.**
-
----
-
-## Status
-
-🚧 **Project in Development**
-
-The initial objective is to build and test the MVP before adding advanced transportation features.
+**Free-tier notes**
+- Render's free API sleeps after 15 minutes idle, so the first request takes up to about a minute.
+- Uploaded profile photos are stored on Render's temporary disk and **reset on each redeploy**. Moving them to Cloudinary or S3 is on the roadmap.
+- Browsers only allow GPS on **HTTPS** pages. Vercel and Render both provide HTTPS.
+
+## 10. Roadmap
+
+| Phase | Scope | Status |
+|---|---|---|
+| 1 | Project setup, repo, env, database | ✅ Done |
+| 2 | Authentication (register, login, roles, protected routes) | ✅ Done |
+| 3 | Passenger and rider dashboards | ✅ Done |
+| 4 | Location (browser GPS → API → database) | ✅ Done |
+| 5 | Maps (Google Maps + Leaflet fallback, pickup selection) | ✅ Done |
+| 6 | Ride requests and nearby matching | ✅ Done |
+| 7 | Ride lifecycle and live tracking (polling) | ✅ Done |
+| 8 | Real-time WebSockets, push notifications | 🔜 Planned (polling works today) |
+| 9 | Safety: **rider verification ✅**, **ratings ✅**, emergency/SOS button and in-app reporting 🔜 | 🟡 Partly done |
+| 10 | Production: security review, rate limiting, error handling, logging, health checks, deployment ✅. Privacy policy, terms, transport regulatory review 🔜 | 🟡 Deploy-ready |
+
+**Next up:** WebSockets, SOS button and trip sharing, payments (Paystack/Flutterwave) to replace the sample wallet, persistent photo storage, USSD/SMS access for riders without smartphones.
+
+## 11. Privacy
+
+- The app stores only each user's **latest** location (no location history) and uses it only for matching and active trips.
+- Nearby riders are shown **anonymously** to passengers until a ride is accepted.
+- Phone numbers are shared only between the passenger and rider on the same active ride.

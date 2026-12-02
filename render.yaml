@@ -1,0 +1,31 @@
+# Render Blueprint for the Okada Connect API.
+# Database: use a free Neon (neon.tech) Postgres and paste its URL into DATABASE_URL.
+services:
+  - type: web
+    name: okada-connect-api
+    runtime: python
+    rootDir: server
+    plan: free
+    buildCommand: pip install -r requirements.txt
+    startCommand: uvicorn main:app --host 0.0.0.0 --port $PORT
+    healthCheckPath: /api/health
+    buildFilter:
+      paths:
+        - server/**
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.12.7
+      - key: ENV
+        value: production
+      - key: DATABASE_URL
+        sync: false
+      - key: JWT_SECRET
+        generateValue: true
+      - key: ALLOWED_ORIGINS
+        sync: false
+      - key: AUTO_VERIFY_RIDERS
+        value: "true"
+      - key: ADMIN_API_KEY
+        generateValue: true
+      - key: ROUTES_API_KEY
+        sync: false

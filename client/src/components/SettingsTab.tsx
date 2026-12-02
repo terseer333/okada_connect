@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { api } from '../services/api';
+import { api, assetUrl } from '../services/api';
 import { Icon } from './Icon';
 
 type UserProfile = {
@@ -179,7 +179,7 @@ export default function SettingsTab({ onLogout, onProfileUpdated }: SettingsTabP
             <div className="bg-gradient-to-r from-slate-900 to-slate-800 text-white rounded-3xl p-5 shadow-sm flex items-center gap-4">
               {photoUrl ? (
                 <img
-                  src={photoUrl}
+                  src={assetUrl(photoUrl)}
                   alt={name}
                   className="w-14 h-14 rounded-full object-cover border-2 border-white/20 shadow-xs"
                 />
@@ -337,7 +337,7 @@ export default function SettingsTab({ onLogout, onProfileUpdated }: SettingsTabP
                         title="Click to view full photo"
                       >
                         <img
-                          src={photoUrl}
+                          src={assetUrl(photoUrl)}
                           alt={name}
                           className="w-full h-full object-cover group-hover:scale-105 transition-transform"
                         />
@@ -597,7 +597,7 @@ export default function SettingsTab({ onLogout, onProfileUpdated }: SettingsTabP
 
             <div className="relative aspect-square w-full rounded-2xl overflow-hidden bg-slate-100 flex items-center justify-center border border-slate-200 shadow-inner">
               <img
-                src={photoUrl}
+                src={assetUrl(photoUrl)}
                 alt="Profile photo"
                 className="w-full h-full object-cover"
               />

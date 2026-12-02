@@ -6,20 +6,25 @@ Rider side:    see nearby pending requests, accept one, start and finish it.
 import math
 import os
 import time
-from fastapi import APIRouter, Depends, HTTPException
+
 import httpx
+from fastapi import APIRouter, Depends, HTTPException
 from psycopg import Connection
 
 from config.db import get_conn
 from middleware.auth import get_current_user, require_role
 from models import rides, users
-from schemas import CreateRideRequest, LocationUpdateRequest
+from schemas import CreateRideRequest, RateRideRequest
 from utils.geo import haversine_km
+from utils.ids import require_uuid
 
 router = APIRouter(prefix="/api/rides", tags=["rides"])
 
 CUSTOMER_ONLY = [Depends(require_role("customer"))]
 RIDER_ONLY = [Depends(require_role("rider"))]
+
+# Riders see pending requests within this distance of their live position.
+RIDER_REQUEST_RADIUS_KM = 5.0
 
 # Cache for ETA/distance: ride_id -> (timestamp, distance_km, eta_minutes)
 _ETA_CACHE: dict[str, tuple[float, float, int]] = {}
@@ -84,6 +89,8 @@ def ride_history(
     conn: Connection = Depends(get_conn),
 ):
     """Paginated list of rides for the current user (customer or rider)."""
+    page = max(1, page)
+    limit = min(max(1, limit), 50)
     items, total = rides.list_user_ride_history(conn, user["id"], user["role"], page=page, limit=limit)
     total_pages = max(1, math.ceil(total / limit)) if limit > 0 else 1
     return {
@@ -150,6 +157,7 @@ def ride_tracking(
     conn: Connection = Depends(get_conn),
 ):
     """Returns assigned rider's position, customer position, distance, and ETA."""
+    ride_id = require_uuid(ride_id)
     row = rides.get_ride_detail(conn, ride_id)
     if row is None:
         raise HTTPException(status_code=404, detail="Ride not found.")
@@ -181,11 +189,13 @@ def ride_tracking(
         "lng": serialized["pickupLongitude"],
         "address": serialized.get("pickupAddress") or "Pickup Point",
     }
-    dest_info = {
-        "lat": serialized.get("destinationLatitude") or (serialized["pickupLatitude"] + 0.012),
-        "lng": serialized.get("destinationLongitude") or (serialized["pickupLongitude"] + 0.012),
-        "address": serialized.get("destinationAddress") or "Destination",
-    }
+    dest_info = None
+    if serialized.get("destinationLatitude") is not None and serialized.get("destinationLongitude") is not None:
+        dest_info = {
+            "lat": serialized["destinationLatitude"],
+            "lng": serialized["destinationLongitude"],
+            "address": serialized.get("destinationAddress") or "Destination",
+        }
 
     rider_info = serialized.get("rider")
     if row.rider_id:
@@ -201,23 +211,20 @@ def ride_tracking(
     has_rider_pos = rider_info is not None and rider_info.get("latitude") is not None and rider_info.get("longitude") is not None
 
     if status == "accepted":
-        # Always activate rider tracking for the customer once accepted
+        # Real rider position only; until the rider's GPS reports in we show no ETA.
+        rider_position = None
+        dist_km = eta_mins = None
         if has_rider_pos:
-            rider_lat = rider_info["latitude"]
-            rider_lng = rider_info["longitude"]
-        else:
-            # Fallback approaching position near pickup (~0.8km away)
-            rider_lat = serialized["pickupLatitude"] + 0.0065
-            rider_lng = serialized["pickupLongitude"] + 0.0055
-
-        dist_km, eta_mins = compute_eta_routes_api(
-            rider_lat, rider_lng, serialized["pickupLatitude"], serialized["pickupLongitude"], ride_id
-        )
+            rider_position = {"lat": rider_info["latitude"], "lng": rider_info["longitude"]}
+            dist_km, eta_mins = compute_eta_routes_api(
+                rider_position["lat"], rider_position["lng"],
+                serialized["pickupLatitude"], serialized["pickupLongitude"], ride_id,
+            )
 
         return {
             "trackingActive": True,
             "status": status,
-            "riderPosition": {"lat": rider_lat, "lng": rider_lng},
+            "riderPosition": rider_position,
             "customerPosition": customer_pos,
             "distanceKm": dist_km,
             "etaMinutes": eta_mins,
@@ -292,6 +299,7 @@ def cancel_ride(
     conn: Connection = Depends(get_conn),
 ):
     """Customer cancels before the ride starts; the rider goes back online."""
+    ride_id = require_uuid(ride_id)
     updated = rides.cancel_ride(conn, ride_id, user["id"])
     if updated is None:
         raise HTTPException(
@@ -310,6 +318,7 @@ def complete_ride(
     conn: Connection = Depends(get_conn),
 ):
     """Either side can close out a ride that has started."""
+    ride_id = require_uuid(ride_id)
     updated = rides.complete_ride(
         conn,
         ride_id,
@@ -339,12 +348,22 @@ def nearby_requests(
     if rider is None or rider.availability_status == "offline":
         return {"requests": []}
 
-    rider_lat = rider.current_latitude if rider.current_latitude is not None else 6.45407
-    rider_lng = rider.current_longitude if rider.current_longitude is not None else 3.39467
+    if rider.verification_status != "verified":
+        return {"requests": []}
+    if rider.current_latitude is None or rider.current_longitude is None:
+        # No GPS fix yet: we can't know what's nearby, so show nothing rather than guess.
+        return {"requests": []}
 
-    # Dispatch pending requests within 15 km of rider
-    rows = rides.list_nearby_pending_requests(conn, rider_lat, rider_lng, radius_km=15.0)
-    return {"requests": [rides.serialize_ride(r) for r in rows]}
+    rows = rides.list_nearby_pending_requests(
+        conn, rider.current_latitude, rider.current_longitude, radius_km=RIDER_REQUEST_RADIUS_KM
+    )
+    requests = []
+    for r in rows:
+        ride = rides.serialize_ride(r)
+        # The passenger's phone is only shared with the rider who accepts.
+        ride["customer"]["phone"] = None
+        requests.append(ride)
+    return {"requests": requests}
 
 
 @router.post("/{ride_id}/accept", dependencies=RIDER_ONLY)
@@ -355,6 +374,7 @@ def accept_ride(
     conn: Connection = Depends(get_conn),
 ):
     """First rider to accept wins; immediately synchronizes mutual location sharing."""
+    ride_id = require_uuid(ride_id)
     ride = rides.get_ride_detail(conn, ride_id)
     if ride is None:
         raise HTTPException(status_code=404, detail="Ride request not found.")
@@ -398,6 +418,7 @@ def mark_arriving(
     conn: Connection = Depends(get_conn),
 ):
     """Optional signal that the rider is approaching the pickup point."""
+    ride_id = require_uuid(ride_id)
     updated = rides.mark_arriving(conn, ride_id, user["id"])
     if updated is None:
         raise HTTPException(
@@ -414,10 +435,31 @@ def start_ride(
     conn: Connection = Depends(get_conn),
 ):
     """Rider picks up the customer and begins the trip."""
+    ride_id = require_uuid(ride_id)
     updated = rides.start_ride(conn, ride_id, user["id"])
     if updated is None:
         raise HTTPException(
             status_code=409,
             detail="This ride can't be started (not found, not yours, or not accepted yet).",
         )
+    return {"ride": _serialized(conn, updated)}
+
+
+@router.post("/{ride_id}/rate", dependencies=CUSTOMER_ONLY)
+def rate_ride(
+    ride_id: str,
+    body: RateRideRequest,
+    user=Depends(require_role("customer")),
+    conn: Connection = Depends(get_conn),
+):
+    """Customer rates the rider (1-5 stars) once, after a completed ride."""
+    ride_id = require_uuid(ride_id)
+    comment = body.comment.strip() if body.comment and body.comment.strip() else None
+    updated = rides.rate_ride(conn, ride_id, user["id"], body.rating, comment)
+    if updated is None:
+        raise HTTPException(
+            status_code=409,
+            detail="This ride can't be rated (not found, not yours, not completed, or already rated).",
+        )
+    users.rate_rider(conn, str(updated.rider_id), body.rating)
     return {"ride": _serialized(conn, updated)}

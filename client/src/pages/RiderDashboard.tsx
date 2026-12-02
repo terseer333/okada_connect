@@ -9,7 +9,7 @@ import { Icon, type IconName } from '../components/Icon';
 import { Logo } from '../components/Brand';
 import { useGeolocation } from '../hooks/useGeolocation';
 import { useAuth } from '../context/AuthContext';
-import { api } from '../services/api';
+import { api, assetUrl } from '../services/api';
 
 const LOCATION_POST_MS = 2000;
 const REQUESTS_POLL_MS = 3000;
@@ -23,6 +23,9 @@ type RiderProfile = {
   motorcycle_number?: string | null;
   motorcycle_model?: string | null;
   availability_status: 'offline' | 'online' | 'busy';
+  verification_status?: 'pending' | 'verified' | 'rejected';
+  rating?: number | null;
+  rating_count?: number;
 };
 
 type RideRequest = {
@@ -38,7 +41,7 @@ type RideRequest = {
   customer: {
     id: string;
     name: string;
-    phone: string;
+    phone: string | null;
     photoUrl?: string | null;
   };
 };
@@ -107,6 +110,7 @@ export default function RiderDashboard() {
   const isOnline = rider?.availability_status === 'online';
   const isBusy = rider?.availability_status === 'busy';
   const sharingLocation = isOnline || isBusy;
+  const isUnverified = Boolean(rider?.verification_status && rider.verification_status !== 'verified');
   const isRideActive = Boolean(
     ride && (ride.status === 'accepted' || ride.status === 'arriving' || ride.status === 'in_progress')
   );
@@ -484,7 +488,7 @@ export default function RiderDashboard() {
 
           {user?.photoUrl ? (
             <img
-              src={user.photoUrl}
+              src={assetUrl(user.photoUrl)}
               alt={user.name || 'Rider'}
               onClick={() => handleTabChange('settings')}
               className="w-8 h-8 rounded-full object-cover border-2 border-slate-200 shadow-2xs cursor-pointer hover:ring-2 hover:ring-brand-500 transition-all"
@@ -624,6 +628,8 @@ export default function RiderDashboard() {
                     <p className="text-xs font-black text-slate-900 truncate">
                       {isSheetExpanded
                         ? 'Drop Down (View Full Map)'
+                        : !isOnline && isUnverified
+                        ? rider?.verification_status === 'rejected' ? 'Account not approved' : 'Awaiting verification'
                         : !isOnline
                         ? 'Go Online & Start Earning'
                         : isRideActive
@@ -640,7 +646,7 @@ export default function RiderDashboard() {
                   </div>
                 </div>
 
-                {!isSheetExpanded && !isOnline && !isRideActive ? (
+                {!isSheetExpanded && !isOnline && !isRideActive && !isUnverified ? (
                   <button
                     type="button"
                     onClick={(e) => {
@@ -660,8 +666,29 @@ export default function RiderDashboard() {
               </div>
 
             {/* ONE STATE CARD MACHINE */}
+            {/* STATE 0: NOT VERIFIED YET (Phase 9: only verified riders can go online) */}
+            {!isOnline && !isRideActive && rider && rider.verification_status && rider.verification_status !== 'verified' && (
+              <Card className="bg-amber-50 border-amber-200 text-slate-900 shadow-xs">
+                <div className="flex items-center gap-3">
+                  <div className="w-10 h-10 rounded-2xl bg-white border border-amber-200 flex items-center justify-center font-bold shadow-2xs">
+                    {rider.verification_status === 'rejected' ? '⛔' : '🕒'}
+                  </div>
+                  <div>
+                    <h3 className="font-extrabold text-base text-slate-900">
+                      {rider.verification_status === 'rejected' ? 'Account not approved' : 'Awaiting verification'}
+                    </h3>
+                    <p className="text-xs text-slate-600">
+                      {rider.verification_status === 'rejected'
+                        ? 'Your rider account was not approved. Contact support for details.'
+                        : "We're checking your rider details. You can go online as soon as your account is verified."}
+                    </p>
+                  </div>
+                </div>
+              </Card>
+            )}
+
             {/* STATE 1: OFFLINE */}
-            {!isOnline && !isRideActive && (
+            {!isOnline && !isRideActive && (!rider?.verification_status || rider.verification_status === 'verified') && (
               <Card className="bg-slate-50 border-slate-200 text-slate-900 shadow-xs">
                 <div className="flex items-center gap-3">
                   <div className="w-10 h-10 rounded-2xl bg-white border border-slate-200 flex items-center justify-center text-slate-600 font-bold shadow-2xs">
@@ -694,7 +721,7 @@ export default function RiderDashboard() {
                 </div>
                 <div>
                   <h3 className="font-extrabold text-base text-slate-900">Searching for requests…</h3>
-                  <p className="text-xs text-slate-500 mt-1">You're visible to passengers within 3 km in Lagos.</p>
+                  <p className="text-xs text-slate-500 mt-1">You're visible to passengers near you. Requests within 5 km will appear here.</p>
                 </div>
                 <Button
                   variant="outline"
@@ -733,7 +760,7 @@ export default function RiderDashboard() {
                 <div className="flex items-center gap-3 p-3 bg-slate-50 rounded-2xl border border-slate-100">
                   {currentIncoming.customer.photoUrl ? (
                     <img
-                      src={currentIncoming.customer.photoUrl}
+                      src={assetUrl(currentIncoming.customer.photoUrl)}
                       alt={currentIncoming.customer.name}
                       className="w-11 h-11 rounded-full object-cover border border-slate-200"
                     />
@@ -744,7 +771,7 @@ export default function RiderDashboard() {
                   )}
                   <div className="min-w-0 flex-1">
                     <h4 className="font-extrabold text-slate-900 text-sm truncate">{currentIncoming.customer.name}</h4>
-                    <p className="text-xs text-slate-500">{currentIncoming.customer.phone}</p>
+                    <p className="text-xs text-slate-500">{currentIncoming.customer.phone || 'Phone shared after you accept'}</p>
                   </div>
                   <div className="text-right">
                     <span className="text-sm font-black text-brand-600">
@@ -800,7 +827,7 @@ export default function RiderDashboard() {
                   <div className="flex items-center gap-3">
                     {ride.customer.photoUrl ? (
                       <img
-                        src={ride.customer.photoUrl}
+                        src={assetUrl(ride.customer.photoUrl)}
                         alt={ride.customer.name}
                         className="w-11 h-11 rounded-full object-cover border border-slate-200"
                       />

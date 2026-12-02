@@ -87,3 +87,30 @@ CREATE INDEX IF NOT EXISTS idx_ride_requests_customer ON ride_requests(customer_
 CREATE INDEX IF NOT EXISTS idx_ride_requests_rider ON ride_requests(rider_id);
 
 CREATE INDEX IF NOT EXISTS idx_riders_availability ON riders(availability_status);
+
+-- Phase 9: rider verification. Only verified riders can go online.
+ALTER TABLE riders ADD COLUMN IF NOT EXISTS verification_status TEXT NOT NULL DEFAULT 'pending';
+DO $$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'riders_verification_status_check') THEN
+    ALTER TABLE riders ADD CONSTRAINT riders_verification_status_check
+      CHECK (verification_status IN ('pending', 'verified', 'rejected'));
+  END IF;
+END
+$$;
+ALTER TABLE riders ADD COLUMN IF NOT EXISTS verified_at TIMESTAMPTZ;
+
+-- Phase 9: customer rates the rider once per completed ride.
+ALTER TABLE ride_requests ADD COLUMN IF NOT EXISTS ride_rating SMALLINT;
+ALTER TABLE ride_requests ADD COLUMN IF NOT EXISTS rating_comment TEXT;
+ALTER TABLE ride_requests ADD COLUMN IF NOT EXISTS rated_at TIMESTAMPTZ;
+DO $$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'ride_requests_ride_rating_check') THEN
+    ALTER TABLE ride_requests ADD CONSTRAINT ride_requests_ride_rating_check
+      CHECK (ride_rating IS NULL OR ride_rating BETWEEN 1 AND 5);
+  END IF;
+END
+$$;
+
+CREATE INDEX IF NOT EXISTS idx_riders_verification ON riders(verification_status);

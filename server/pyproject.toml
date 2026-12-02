@@ -1,6 +1,6 @@
 [project]
 name = "okada-connect-server"
-version = "0.1.0"
+version = "1.0.0"
 description = "Okada Connect API — FastAPI backend"
 requires-python = ">=3.12"
 dependencies = [
@@ -11,5 +11,20 @@ dependencies = [
     "pyjwt>=2.10",
     "python-dotenv>=1.0",
     "email-validator>=2.0",
-    "pgserver",
+    "httpx>=0.27",
+    "python-multipart>=0.0.9",
 ]
+
+[project.optional-dependencies]
+dev = ["pytest>=8", "ruff", "pgserver"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+
+[tool.ruff]
+line-length = 120
+extend-exclude = [".venv"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I"]
+ignore = ["E501"]

@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { api } from '../services/api';
+import { api, assetUrl } from '../services/api';
 import { Icon } from './Icon';
 
 type Ride = {
@@ -270,7 +270,7 @@ export default function HistoryTab() {
                   <div className="flex items-center gap-3">
                     {selectedRide.rider.photoUrl ? (
                       <img
-                        src={selectedRide.rider.photoUrl}
+                        src={assetUrl(selectedRide.rider.photoUrl)}
                         alt={selectedRide.rider.name}
                         className="w-10 h-10 rounded-full object-cover border border-slate-200"
                       />
@@ -281,7 +281,7 @@ export default function HistoryTab() {
                     )}
                     <div>
                       <p className="font-bold text-slate-800 text-sm">{selectedRide.rider.name}</p>
-                      <p className="text-xs text-slate-500">Plate: {selectedRide.rider.motorcycleNumber || 'Registered Okada'}</p>
+                      <p className="text-xs text-slate-500">Plate: {selectedRide.rider.motorcycleNumber || 'Not provided'}</p>
                     </div>
                   </div>
                   <a

@@ -33,11 +33,16 @@ class LocationUpdateRequest(BaseModel):
 class CreateRideRequest(BaseModel):
     latitude: float = Field(ge=-90, le=90)
     longitude: float = Field(ge=-180, le=180)
-    pickupAddress: str | None = None
-    destinationLatitude: float | None = None
-    destinationLongitude: float | None = None
-    destinationAddress: str | None = None
-    fare: float | None = None
+    pickupAddress: str | None = Field(default=None, max_length=300)
+    destinationLatitude: float | None = Field(default=None, ge=-90, le=90)
+    destinationLongitude: float | None = Field(default=None, ge=-180, le=180)
+    destinationAddress: str | None = Field(default=None, max_length=300)
+    fare: float | None = Field(default=None, ge=0, le=100000)
+
+
+class RateRideRequest(BaseModel):
+    rating: int = Field(ge=1, le=5)
+    comment: str | None = Field(default=None, max_length=500)
 
 
 class RiderLocationPostRequest(BaseModel):

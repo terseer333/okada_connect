@@ -2,16 +2,18 @@
 from fastapi import APIRouter, Depends, HTTPException
 from psycopg import Connection
 
+from config import settings
 from config.db import get_conn
 from middleware.auth import get_current_user
 from models import users
 from schemas import AuthResponse, LoginRequest, MeResponse, RegisterRequest
+from utils.ratelimit import auth_rate_limit
 from utils.security import hash_password, sign_token, verify_password
 
 router = APIRouter(prefix="/api/auth", tags=["auth"])
 
 
-@router.post("/register", response_model=AuthResponse, status_code=201)
+@router.post("/register", response_model=AuthResponse, status_code=201, dependencies=[Depends(auth_rate_limit)])
 def register(body: RegisterRequest, conn: Connection = Depends(get_conn)):
     email = body.email.strip().lower()
 
@@ -34,12 +36,13 @@ def register(body: RegisterRequest, conn: Connection = Depends(get_conn)):
             user.id,
             body.motorcycleNumber.strip() if body.motorcycleNumber else None,
             body.motorcycleModel.strip() if body.motorcycleModel else None,
+            verified=settings.AUTO_VERIFY_RIDERS,
         )
 
     return {"token": sign_token(user.id, user.role), "user": users.user_public(user)}
 
 
-@router.post("/login", response_model=AuthResponse)
+@router.post("/login", response_model=AuthResponse, dependencies=[Depends(auth_rate_limit)])
 def login(body: LoginRequest, conn: Connection = Depends(get_conn)):
     user = users.find_user_by_email(conn, body.email.strip().lower())
     if user is None or not verify_password(body.password, user.password_hash):

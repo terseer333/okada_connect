@@ -4,7 +4,7 @@ from psycopg import Connection
 
 from config.db import get_conn
 from middleware.auth import require_role
-from models import users
+from models import rides, users
 from schemas import LocationUpdateRequest, RiderLocationPostRequest, RiderResponse, StatusUpdateRequest
 
 router = APIRouter(prefix="/api/riders", tags=["riders"])
@@ -27,9 +27,25 @@ def update_status(
     user=Depends(require_role("rider")),
     conn: Connection = Depends(get_conn),
 ):
-    rider = users.update_rider_status(conn, user["id"], body.availabilityStatus)
-    if rider is None:
+    current = users.find_rider_by_user_id(conn, user["id"])
+    if current is None:
         raise HTTPException(status_code=404, detail="Rider profile not found. Register as rider first to create a profile.")
+
+    if body.availabilityStatus == "busy":
+        raise HTTPException(status_code=422, detail="Busy is set automatically when you accept a ride.")
+
+    if rides.find_active_ride_for_rider(conn, user["id"]) is not None:
+        raise HTTPException(status_code=409, detail="Finish or hand over your current ride before changing your status.")
+
+    if body.availabilityStatus == "online" and current.verification_status != "verified":
+        detail = (
+            "Your rider account was not approved. Contact support for details."
+            if current.verification_status == "rejected"
+            else "Your rider account is awaiting verification. You can go online once it's approved."
+        )
+        raise HTTPException(status_code=403, detail=detail)
+
+    rider = users.update_rider_status(conn, user["id"], body.availabilityStatus)
     return {"rider": users._row_to_dict(rider)}
 
 
@@ -85,14 +101,12 @@ def nearby_riders(
     serialized_riders = [
         {
             "id": f"rider_{str(r.user_id)[:8]}",
-            "userId": str(r.user_id),
             "distanceKm": round(r.distance_km, 2),
             "latitude": r.current_latitude,
             "longitude": r.current_longitude,
             "rating": r.rating,
             "ratingCount": r.rating_count,
             "motorcycleModel": r.motorcycle_model,
-            "motorcycleNumber": r.motorcycle_number,
         }
         for r in riders_list
     ]

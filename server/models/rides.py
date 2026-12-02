@@ -58,6 +58,8 @@ def serialize_ride(row) -> dict:
         "fare": float(r.get("fare") or 800.0),
         "status": r["status"],
         "customerLatitude": r.get("customer_latitude"),
+        "rideRating": r.get("ride_rating"),
+        "ratingComment": r.get("rating_comment"),
         "customerLongitude": r.get("customer_longitude"),
         "requestedAt": r["requested_at"],
         "acceptedAt": r["accepted_at"],
@@ -103,7 +105,25 @@ def get_ride_detail(conn, ride_id: str):
     return conn.execute(_DETAIL_SELECT + " WHERE rr.id = %s", (ride_id,)).fetchone()
 
 
+def expire_stale_requests(conn, customer_id: str | None = None):
+    """Cancel pending requests nobody accepted within REQUEST_TTL.
+
+    Riders stop seeing a request after REQUEST_TTL; without this the customer
+    would be stuck "searching" forever and blocked from requesting again.
+    """
+    query = f"""UPDATE ride_requests
+                SET status = 'cancelled', cancelled_at = now(), updated_at = now()
+                WHERE status = 'pending' AND rider_id IS NULL
+                  AND requested_at <= now() - interval '{REQUEST_TTL}'"""
+    params: tuple = ()
+    if customer_id is not None:
+        query += " AND customer_id = %s"
+        params = (customer_id,)
+    conn.execute(query, params)
+
+
 def find_active_ride_for_customer(conn, customer_id: str):
+    expire_stale_requests(conn, customer_id)
     return conn.execute(
         _DETAIL_SELECT
         + """ WHERE rr.customer_id = %s AND rr.status = ANY(%s)
@@ -214,7 +234,7 @@ def complete_ride(conn, ride_id: str, *, rider_id: str | None = None, customer_i
         """UPDATE ride_requests
            SET status = 'completed', completed_at = now(), updated_at = now()
            WHERE id = %(id)s
-             AND status IN ('accepted', 'arriving', 'in_progress')
+             AND status = 'in_progress'
              AND (%(rider)s::uuid IS NULL OR rider_id = %(rider)s)
              AND (%(customer)s::uuid IS NULL OR customer_id = %(customer)s)
            RETURNING *""",
@@ -234,7 +254,9 @@ def cancel_ride(conn, ride_id: str, customer_id: str):
 
 
 def list_user_ride_history(conn, user_id: str, role: str, page: int = 1, limit: int = 10):
-    offset = max(0, (page - 1) * limit)
+    page = max(1, page)
+    limit = min(max(1, limit), 50)
+    offset = (page - 1) * limit
     filter_col = "rr.customer_id" if role == "customer" else "rr.rider_id"
     count_row = conn.execute(
         f"SELECT count(*) as total FROM ride_requests rr WHERE {filter_col} = %s",
@@ -264,3 +286,15 @@ def update_customer_location_for_active_ride(conn, customer_id: str, latitude: f
         {"customer_id": customer_id, "lat": latitude, "lon": longitude},
     ).fetchone()
 
+
+
+def rate_ride(conn, ride_id: str, customer_id: str, rating: int, comment: str | None):
+    """Store the customer's rating once; returns None if not allowed or already rated."""
+    return conn.execute(
+        """UPDATE ride_requests
+           SET ride_rating = %s, rating_comment = %s, rated_at = now(), updated_at = now()
+           WHERE id = %s AND customer_id = %s AND status = 'completed'
+             AND rider_id IS NOT NULL AND ride_rating IS NULL
+           RETURNING *""",
+        (rating, comment, ride_id, customer_id),
+    ).fetchone()

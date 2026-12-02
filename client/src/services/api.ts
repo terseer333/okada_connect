@@ -1,6 +1,15 @@
-// API client for the FastAPI backend (see server/). The Vite dev server
-// proxies /api to http://localhost:4000.
-const BASE_URL = '/api';
+// API client for the FastAPI backend (see server/).
+// Dev: VITE_API_URL is empty and the Vite dev server proxies /api and /uploads to localhost:4000.
+// Production: VITE_API_URL is the backend origin, e.g. https://okada-connect-api.onrender.com
+const API_ORIGIN = (import.meta.env.VITE_API_URL || '').trim().replace(/\/+$/, '').replace(/\/api$/, '');
+const BASE_URL = `${API_ORIGIN}/api`;
+
+/** Turn a server path like /uploads/x.jpg into a full URL the browser can load. */
+export function assetUrl(path?: string | null): string | undefined {
+  if (!path) return undefined;
+  if (/^(https?:|data:|blob:)/.test(path)) return path;
+  return `${API_ORIGIN}${path.startsWith('/') ? '' : '/'}${path}`;
+}
 
 const TOKEN_KEY = 'okada_token';
 
@@ -89,6 +98,8 @@ export const api = {
     request(`/rides/${rideId}/arriving`, { method: 'POST', auth: true }),
   startRide: (rideId: string) => request(`/rides/${rideId}/start`, { method: 'POST', auth: true }),
   rideTracking: (rideId: string) => request(`/rides/${rideId}/tracking`, { auth: true }),
+  rateRide: (rideId: string, rating: number, comment?: string) =>
+    request(`/rides/${rideId}/rate`, { method: 'POST', body: { rating, comment }, auth: true }),
   rideHistory: (page = 1, limit = 10) =>
     request(`/rides/history?page=${page}&limit=${limit}`, { auth: true }),
 
@@ -112,9 +123,14 @@ export const api = {
       headers,
       body: formData,
     });
-    const data = await res.json();
+    let data = null;
+    try {
+      data = await res.json();
+    } catch {
+      // non-JSON response
+    }
     if (!res.ok) {
-      throw new Error(data?.detail || 'Photo upload failed');
+      throw new Error(data?.detail || `Photo upload failed (${res.status})`);
     }
     return data;
   },

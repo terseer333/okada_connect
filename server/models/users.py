@@ -1,8 +1,6 @@
 """User and rider database access."""
 import uuid
-from datetime import datetime
 
-import psycopg
 from psycopg.rows import Row
 
 
@@ -63,12 +61,58 @@ def insert_user(conn, *, name: str, phone: str, email: str, password_hash: str, 
     ).fetchone()
 
 
-def insert_rider_profile(conn, user_id: str, motorcycle_number: str | None, motorcycle_model: str | None):
+def insert_rider_profile(
+    conn,
+    user_id: str,
+    motorcycle_number: str | None,
+    motorcycle_model: str | None,
+    *,
+    verified: bool = False,
+):
     conn.execute(
-        """INSERT INTO riders (user_id, motorcycle_number, motorcycle_model)
-           VALUES (%s, %s, %s)""",
-        (user_id, motorcycle_number, motorcycle_model),
+        """INSERT INTO riders (user_id, motorcycle_number, motorcycle_model, verification_status, verified_at)
+           VALUES (%s, %s, %s, %s, CASE WHEN %s THEN now() END)""",
+        (user_id, motorcycle_number, motorcycle_model, "verified" if verified else "pending", verified),
     )
+
+
+def set_rider_verification(conn, user_id: str, status: str):
+    """Admin decision on a rider. Rejected riders are forced offline."""
+    return conn.execute(
+        """UPDATE riders
+           SET verification_status = %(status)s,
+               verified_at = CASE WHEN %(status)s = 'verified' THEN now() ELSE NULL END,
+               availability_status = CASE WHEN %(status)s = 'verified' THEN availability_status ELSE 'offline' END,
+               updated_at = now()
+           WHERE user_id = %(id)s
+           RETURNING *""",
+        {"status": status, "id": user_id},
+    ).fetchone()
+
+
+def list_riders_by_verification(conn, status: str | None = None):
+    query = """SELECT u.id, u.name, u.phone, u.email, u.created_at,
+                      r.motorcycle_number, r.motorcycle_model, r.verification_status, r.verified_at
+               FROM riders r JOIN users u ON u.id = r.user_id"""
+    params: tuple = ()
+    if status:
+        query += " WHERE r.verification_status = %s"
+        params = (status,)
+    query += " ORDER BY u.created_at DESC LIMIT 200"
+    return conn.execute(query, params).fetchall()
+
+
+def rate_rider(conn, rider_id: str, rating: int):
+    """Fold one new rating into the rider's running average."""
+    return conn.execute(
+        """UPDATE riders
+           SET rating = ROUND(((COALESCE(rating, 0) * rating_count + %(r)s)::numeric / (rating_count + 1)), 2),
+               rating_count = rating_count + 1,
+               updated_at = now()
+           WHERE user_id = %(id)s
+           RETURNING *""",
+        {"r": rating, "id": rider_id},
+    ).fetchone()
 
 
 def find_user_by_id(conn, user_id: str):
@@ -155,7 +199,8 @@ def find_nearby_riders(conn, latitude: float, longitude: float, radius_km: float
              WHERE r.availability_status = 'online'
                AND r.current_latitude IS NOT NULL
                AND r.current_longitude IS NOT NULL
-               AND (r.location_updated_at IS NULL OR r.location_updated_at > now() - interval '60 minutes')
+               AND r.verification_status = 'verified'
+               AND r.location_updated_at > now() - interval '15 minutes'
            )
            SELECT * FROM candidates
            WHERE distance_km <= %(radius_km)s

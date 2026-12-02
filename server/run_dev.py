@@ -1,6 +1,7 @@
 """Run the API with the embedded pgserver Postgres kept alive in-process."""
 import os
 from pathlib import Path
+
 from dotenv import load_dotenv
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
